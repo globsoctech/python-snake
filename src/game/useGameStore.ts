@@ -1,6 +1,12 @@
 import { create } from 'zustand';
-import { generateCode, levelBonus } from './codeGenerator';
-import { SCORE_PER_CHAR } from './constants';
+import {
+  GAME_CREATION_BONUS,
+  LEVEL_BONUS_MULTIPLIER,
+  META_TRIGGER_CHARS,
+  SCORE_PER_CHAR,
+} from './constants';
+import { applyMechanicToLetters } from './mechanics';
+import { generateMetaPrompt } from './metaPrompts';
 import { spawnLetters } from './spawnLetters';
 import {
   hitsSelf,
@@ -9,7 +15,8 @@ import {
   isOpposite,
   moveHead,
 } from './snakeLogic';
-import type { Direction, GameState, GridLetter } from './types';
+import { generateGameFromPrompt } from '../services/gameAi';
+import type { Direction, GameState, GeneratedGameSpec, GridLetter } from './types';
 
 type GameStore = GameState & {
   cols: number;
@@ -20,33 +27,82 @@ type GameStore = GameState & {
   setDirection: (direction: Direction) => void;
   tickGame: () => void;
   advanceLevel: () => void;
+  generateNextGame: () => Promise<void>;
 };
 
-function createLevelState(level: number, cols: number, rows: number): Pick<GameState, 'code' | 'progressIndex' | 'snake' | 'letters' | 'direction' | 'nextDirection'> {
-  const code = generateCode(level);
+function levelBonus(level: number): number {
+  return level * LEVEL_BONUS_MULTIPLIER;
+}
+
+function createMetaState(cols: number, rows: number): Pick<
+  GameState,
+  | 'phase'
+  | 'metaPrompt'
+  | 'activePrompt'
+  | 'progressIndex'
+  | 'snake'
+  | 'letters'
+  | 'direction'
+  | 'nextDirection'
+  | 'mechanic'
+  | 'currentGame'
+> {
+  const metaPrompt = generateMetaPrompt();
+  const activePrompt = metaPrompt.slice(0, META_TRIGGER_CHARS);
   const snake = initialSnake(cols, rows);
-  const letters = spawnLetters(code, 0, snake, cols, rows);
+  const letters = spawnLetters(activePrompt, 0, snake, cols, rows, 'classic_snake');
   return {
-    code,
+    phase: 'meta',
+    metaPrompt,
+    activePrompt,
     progressIndex: 0,
     snake,
     letters,
     direction: 'RIGHT',
     nextDirection: 'RIGHT',
+    mechanic: 'classic_snake',
+    currentGame: null,
+  };
+}
+
+function createVariantState(
+  spec: GeneratedGameSpec,
+  cols: number,
+  rows: number,
+  snake: GameState['snake'],
+): Pick<
+  GameState,
+  'phase' | 'activePrompt' | 'progressIndex' | 'snake' | 'letters' | 'mechanic' | 'currentGame'
+> {
+  const letters = spawnLetters(spec.prompt, 0, snake, cols, rows, spec.mechanic);
+  return {
+    phase: 'variant',
+    activePrompt: spec.prompt,
+    progressIndex: 0,
+    snake,
+    letters,
+    mechanic: spec.mechanic,
+    currentGame: spec,
   };
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
   status: 'idle',
+  phase: 'meta',
   level: 1,
   score: 0,
-  code: '',
+  gamesCreated: 0,
+  activePrompt: '',
+  metaPrompt: '',
   progressIndex: 0,
   snake: [],
   direction: 'RIGHT',
   nextDirection: 'RIGHT',
   letters: [],
   tick: 0,
+  mechanic: 'classic_snake',
+  currentGame: null,
+  generationMessage: '',
   cols: 28,
   rows: 20,
 
@@ -58,8 +114,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       status: 'playing',
       level: 1,
       score: 0,
+      gamesCreated: 0,
       tick: 0,
-      ...createLevelState(1, cols, rows),
+      generationMessage: '',
+      ...createMetaState(cols, rows),
     });
   },
 
@@ -75,15 +133,39 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
-  advanceLevel: () => {
-    const { level, score, cols, rows } = get();
-    const nextLevel = level + 1;
+  generateNextGame: async () => {
+    const state = get();
+    const prefix = state.metaPrompt.slice(0, state.progressIndex);
+
+    set({
+      status: 'generating',
+      generationMessage: 'AI wymyśla nową grę na podstawie zebranego promptu…',
+    });
+
+    const spec = await generateGameFromPrompt(prefix, state.metaPrompt, state.gamesCreated);
+
+    const { cols, rows, snake, score, gamesCreated } = get();
     set({
       status: 'playing',
-      level: nextLevel,
+      score: score + GAME_CREATION_BONUS,
+      gamesCreated: gamesCreated + 1,
+      tick: 0,
+      generationMessage: '',
+      direction: 'RIGHT',
+      nextDirection: 'RIGHT',
+      ...createVariantState(spec, cols, rows, snake),
+    });
+  },
+
+  advanceLevel: () => {
+    const { level, score, cols, rows } = get();
+    set({
+      status: 'playing',
+      level: level + 1,
       score,
       tick: 0,
-      ...createLevelState(nextLevel, cols, rows),
+      generationMessage: '',
+      ...createMetaState(cols, rows),
     });
   },
 
@@ -96,12 +178,24 @@ export const useGameStore = create<GameStore>((set, get) => ({
       nextDirection,
       cols,
       rows,
-      letters,
-      code,
+      letters: currentLetters,
+      activePrompt,
       progressIndex,
       score,
       level,
+      phase,
+      mechanic,
+      tick,
     } = state;
+
+    const lettersAfterMechanic = applyMechanicToLetters(
+      currentLetters,
+      mechanic,
+      snake,
+      cols,
+      rows,
+      tick,
+    );
 
     const direction = nextDirection;
     const head = snake[0];
@@ -112,27 +206,47 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return;
     }
 
-    const eaten = letters.find(
+    const eaten = lettersAfterMechanic.find(
       (letter) =>
         letter.position.x === newHead.x && letter.position.y === newHead.y,
     );
 
     let newSnake = [newHead, ...snake];
-    let newLetters: GridLetter[] = letters;
+    let newLetters: GridLetter[] = lettersAfterMechanic;
     let newProgress = progressIndex;
     let newScore = score;
 
     if (eaten) {
-      const expected = code[progressIndex];
+      const expected = activePrompt[progressIndex];
       if (eaten.char !== expected) {
-        set({ status: 'gameover', snake: newSnake, direction, nextDirection: direction });
+        set({
+          status: 'gameover',
+          snake: newSnake,
+          direction,
+          nextDirection: direction,
+          letters: lettersAfterMechanic,
+        });
         return;
       }
 
       newProgress = progressIndex + 1;
       newScore = score + SCORE_PER_CHAR;
 
-      if (newProgress >= code.length) {
+      if (phase === 'meta' && newProgress >= activePrompt.length) {
+        set({
+          snake: newSnake,
+          direction,
+          nextDirection: direction,
+          letters: lettersAfterMechanic,
+          progressIndex: newProgress,
+          score: newScore,
+          tick: tick + 1,
+        });
+        void get().generateNextGame();
+        return;
+      }
+
+      if (newProgress >= activePrompt.length) {
         set({
           status: 'levelComplete',
           snake: newSnake,
@@ -140,11 +254,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
           nextDirection: direction,
           progressIndex: newProgress,
           score: newScore + levelBonus(level),
+          letters: lettersAfterMechanic,
+          tick: tick + 1,
         });
         return;
       }
 
-      newLetters = spawnLetters(code, newProgress, newSnake, cols, rows);
+      newLetters = spawnLetters(activePrompt, newProgress, newSnake, cols, rows, mechanic);
     } else {
       newSnake = newSnake.slice(0, -1);
     }
@@ -156,7 +272,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       letters: newLetters,
       progressIndex: newProgress,
       score: newScore,
-      tick: state.tick + 1,
+      tick: tick + 1,
     });
   },
 }));

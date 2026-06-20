@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CodePanel } from './components/CodePanel';
+import { PromptPanel } from './components/PromptPanel';
 import { GameCanvas } from './components/GameCanvas';
 import { GameOverlay } from './components/GameOverlay';
 import { HUD } from './components/HUD';
@@ -37,7 +37,7 @@ function App() {
           <GameCanvas width={playfieldSize.width} height={playfieldSize.height} />
           <GameOverlay />
         </section>
-        <CodePanel />
+        <PromptPanel />
       </main>
     </div>
   );

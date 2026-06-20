@@ -14,7 +14,12 @@ export function GameCanvas({ width, height }: GameCanvasProps) {
   const tick = useGameStore((s) => s.tick);
   const cols = useGameStore((s) => s.cols);
   const rows = useGameStore((s) => s.rows);
+  const phase = useGameStore((s) => s.phase);
+  const currentGame = useGameStore((s) => s.currentGame);
+  const status = useGameStore((s) => s.status);
   const setGridSize = useGameStore((s) => s.setGridSize);
+
+  const accent = currentGame?.accentColor ?? COLORS.snakeHead;
 
   useEffect(() => {
     const nextCols = 28;
@@ -36,8 +41,22 @@ export function GameCanvas({ width, height }: GameCanvasProps) {
     const pulse = 0.5 + 0.5 * Math.sin(tick * 0.35);
 
     ctx.imageSmoothingEnabled = false;
+
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, width, height);
+
+    if (phase === 'variant' && currentGame) {
+      ctx.fillStyle = `${currentGame.accentColor}22`;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    if (phase === 'variant' && currentGame?.mechanic === 'orbit_letters') {
+      ctx.strokeStyle = `${accent}33`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(width / 2, height / 2, Math.min(width, height) / 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     ctx.strokeStyle = COLORS.gridLine;
     ctx.lineWidth = 1;
@@ -54,9 +73,12 @@ export function GameCanvas({ width, height }: GameCanvasProps) {
       ctx.stroke();
     }
 
+    const headColor = phase === 'variant' ? accent : COLORS.snakeHead;
+    const bodyColor = phase === 'variant' ? `${accent}cc` : COLORS.snakeBody;
+
     snake.forEach((segment, index) => {
       const padding = 2;
-      ctx.fillStyle = index === 0 ? COLORS.snakeHead : COLORS.snakeBody;
+      ctx.fillStyle = index === 0 ? headColor : bodyColor;
       ctx.fillRect(
         segment.x * cellW + padding,
         segment.y * cellH + padding,
@@ -96,7 +118,16 @@ export function GameCanvas({ width, height }: GameCanvasProps) {
       const displayChar = letter.char === ' ' ? '·' : letter.char === '\n' ? '↵' : letter.char;
       ctx.fillText(displayChar, x + cellW / 2, y + cellH / 2);
     });
-  }, [snake, letters, width, height, cols, rows, tick]);
+
+    if (status === 'generating') {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = COLORS.aiAccent;
+      ctx.font = 'bold 14px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('AI tworzy grę…', width / 2, height / 2);
+    }
+  }, [snake, letters, width, height, cols, rows, tick, phase, currentGame, accent, status]);
 
   return (
     <canvas

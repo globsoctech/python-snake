@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { TICK_MS } from '../game/constants';
+import { getMechanicTickMs } from '../game/mechanics';
 import { useGameStore } from '../game/useGameStore';
 import type { Direction } from '../game/types';
 
@@ -43,20 +44,22 @@ export function useKeyboardControls() {
 export function useGameLoop() {
   const tickGame = useGameStore((s) => s.tickGame);
   const status = useGameStore((s) => s.status);
+  const mechanic = useGameStore((s) => s.mechanic);
   const advanceLevel = useGameStore((s) => s.advanceLevel);
   const levelTimeout = useRef<number | null>(null);
 
   useEffect(() => {
     if (status !== 'playing') return undefined;
-    const interval = window.setInterval(tickGame, TICK_MS);
+    const tickMs = getMechanicTickMs(mechanic, TICK_MS);
+    const interval = window.setInterval(tickGame, tickMs);
     return () => window.clearInterval(interval);
-  }, [tickGame, status]);
+  }, [tickGame, status, mechanic]);
 
   useEffect(() => {
     if (status !== 'levelComplete') return undefined;
     levelTimeout.current = window.setTimeout(() => {
       advanceLevel();
-    }, 1500);
+    }, 1800);
     return () => {
       if (levelTimeout.current) window.clearTimeout(levelTimeout.current);
     };

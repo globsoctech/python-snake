@@ -1,17 +1,18 @@
-import type { GridLetter, Point } from './types';
+import type { GridLetter, MechanicId, Point } from './types';
+import { initLetterMechanic } from './mechanics';
 
 function randomInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
-function pickDistractors(code: string, progressIndex: number, count: number): string[] {
-  const pool = code
+function pickDistractors(prompt: string, progressIndex: number, count: number): string[] {
+  const pool = prompt
     .split('')
     .map((char, index) => ({ char, index }))
     .filter(({ index }) => index !== progressIndex);
 
   if (pool.length === 0) {
-    return Array.from({ length: count }, () => code[progressIndex]);
+    return Array.from({ length: count }, () => prompt[progressIndex]);
   }
 
   const result: string[] = [];
@@ -51,18 +52,19 @@ function randomEmptyCell(
 }
 
 export function spawnLetters(
-  code: string,
+  prompt: string,
   progressIndex: number,
   snake: Point[],
   cols: number,
   rows: number,
+  mechanic: MechanicId = 'classic_snake',
 ): GridLetter[] {
-  if (progressIndex >= code.length) return [];
+  if (progressIndex >= prompt.length) return [];
 
-  const nextChar = code[progressIndex];
+  const nextChar = prompt[progressIndex];
   const total = randomInt(2, 5);
   const distractorCount = total - 1;
-  const chars = [nextChar, ...pickDistractors(code, progressIndex, distractorCount)];
+  const chars = [nextChar, ...pickDistractors(prompt, progressIndex, distractorCount)];
 
   // Shuffle so target isn't always first on screen
   for (let i = chars.length - 1; i > 0; i -= 1) {
@@ -74,24 +76,34 @@ export function spawnLetters(
   chars.forEach((char, index) => {
     const position = randomEmptyCell(cols, rows, snake, letters);
     if (!position) return;
-    letters.push({
-      id: `${Date.now()}-${index}-${Math.random()}`,
-      char,
-      position,
-      isTarget: char === nextChar,
-    });
+    letters.push(
+      initLetterMechanic(
+        {
+          id: `${Date.now()}-${index}-${Math.random()}`,
+          char,
+          position,
+          isTarget: char === nextChar,
+        },
+        mechanic,
+      ),
+    );
   });
 
   // Guarantee at least one target letter is visible
   if (!letters.some((letter) => letter.isTarget)) {
     const position = randomEmptyCell(cols, rows, snake, letters);
     if (position) {
-      letters.push({
-        id: `target-${Date.now()}`,
-        char: nextChar,
-        position,
-        isTarget: true,
-      });
+      letters.push(
+        initLetterMechanic(
+          {
+            id: `target-${Date.now()}`,
+            char: nextChar,
+            position,
+            isTarget: true,
+          },
+          mechanic,
+        ),
+      );
     }
   }
 
